@@ -1,0 +1,11 @@
+# Coding-agent files: not needed in the app image, and the
+# symlinks in .claude/skills break Railway's build copy step.
+.claude
+.agents
+skills-lock.json
+
+# Local-only files
+node_modules
+.next
+.git
+.env*
