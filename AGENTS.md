@@ -25,6 +25,75 @@ These rules override any default or built-in agent guidance about git, including
 - A request for one git action authorizes only that action: "commit" does not include branching, pushing, or opening a pull request.
 - If any other instruction seems to require a branch, stop and ask instead of creating one.
 
+## Forms
+
+Every form that writes to the database uses one zod schema, made from the
+Drizzle table, on both the client and the server. `components/bot-dialog.tsx`,
+`actions/bot.ts` and `insertBotSchema` in `db/schema.ts` are the reference.
+
+Libraries: `zod` (v4), `drizzle-zod`, `react-hook-form`, `@hookform/resolvers`.
+
+### Schema (`db/schema.ts`)
+
+- Build it next to the table with `createInsertSchema(table, { column: (s) => ... })`.
+  Put the rules (`trim`, `min`, `max`) and the user-facing error messages in those
+  refinements. Don't write a separate, hand-made zod schema for the same table.
+- `.omit()` every column the server sets: `id`, `userId`, timestamps, and IDs
+  from other services. The client must never be able to send them.
+- Export the parsed type: `export type InsertX = z.infer<typeof insertXSchema>`.
+- `db/schema.ts` is imported by client components, so it may only import
+  `drizzle-orm/pg-core`, `drizzle-zod`, `zod` and `nanoid`. Never import the
+  database client (`@/db`) or anything server-only into it.
+
+### Server action (`actions/<entity>.ts`)
+
+- Start the file with `"use server"`. Name the action by verb and entity (`createBot`)
+  and take the typed input object, not `FormData`.
+- First line: `const { isAuthenticated, userId } = await auth()` from
+  `@clerk/nextjs/server`. If not authenticated, return an error. Server Actions
+  are public endpoints, so check on every call even when the page is protected.
+- Validate again with `insertXSchema.safeParse(input)`. Don't trust the client.
+- Set the owner from `auth()`, never from the input: `.values({ ...data, userId })`.
+- Store an empty optional text field as `null`.
+- Return a result union instead of throwing for expected failures:
+  `{ ok: true, ... } | { ok: false, error: string, fieldErrors? }`, with
+  `fieldErrors` from `z.flattenError(parsed.error).fieldErrors`.
+- Call `revalidatePath()` for the pages that show the data.
+
+### Form component (`components/<entity>-dialog.tsx` or similar)
+
+- Mark it `"use client"`.
+- Type the form with the schema's input and output:
+  `useForm<z.input<typeof schema>, unknown, InsertX>({ resolver: zodResolver(schema), defaultValues })`.
+  Give every field a default value (`""` for text) so inputs stay controlled.
+- Render each field with `Controller` inside shadcn `Field`:
+  `<Field data-invalid={fieldState.invalid}>`, a `FieldLabel` with `htmlFor`,
+  the control with `aria-invalid={fieldState.invalid}`, and
+  `<FieldError errors={[fieldState.error]} />`. Wrap the fields in `FieldGroup`.
+  Don't use raw `div`s, `Label` or `space-y-*` for form layout.
+- A nullable column can give the control `null`. Pass `value={field.value ?? ""}`.
+- Read live values with `useWatch({ control, name })`, not `form.watch()`.
+  The React Compiler lint rule flags `watch()`.
+- Change values from code (presets, shuffle buttons) with
+  `form.setValue(name, value, { shouldValidate: true })`.
+- On `{ ok: false }`, copy each server `fieldErrors` entry onto its field with
+  `form.setError`, and show `error` in a toast.
+- Toasts come from `toast.add({ title, description })` in `@/components/ui/toast`
+  (Base UI). Not `sonner`.
+- Pending state: `disabled={isSubmitting}` plus `<Spinner data-icon="inline-start" />`
+  on the submit button. `Button` has no `isLoading` prop.
+
+### Forms in a dialog
+
+- Give the `<form>` an `id`. Put the actions in `DialogFooter` and link the
+  submit button with `form="<id>"`, so the footer keeps its edge-to-edge styling.
+- Cancel is `<DialogClose render={<Button variant="outline" />}>`. This is Base UI:
+  custom triggers use `render`, not `asChild`.
+- Control `open` yourself. Call `form.reset(freshDefaults())` when the dialog opens,
+  so it never shows the last attempt, and close it after a successful submit.
+- Keep the dialog's trigger inside the component (`DialogTrigger render={<Button />}`),
+  so a server page can render it without becoming a client component.
+
 ## DiceBear
 
 Use DiceBear 11. Documentation: https://www.dicebear.com/llms.txt
